@@ -8,6 +8,11 @@ name: Build CEF
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: What to build for
+        type: choice
+        options: [windows64, linux64]
+        default: windows64
       resume_run:
         description: Carry on with the tree that another run left (its id); empty = start anew
         default: ""
@@ -20,7 +25,7 @@ permissions:
   actions: write # deletes trees that are no longer needed
 
 concurrency:
-  group: build
+  group: build-${{ inputs.platform }}
   cancel-in-progress: false
 
 defaults:
@@ -28,7 +33,7 @@ defaults:
     shell: bash
 
 env:
-  PLATFORM: windows64
+  PLATFORM: ${{ inputs.platform }}
   # The build stops this many minutes after the job started, which leaves time
   # to pack and upload the tree.
   BUILD_UNTIL_MINUTE: "300"
@@ -37,7 +42,7 @@ env:
 jobs:
   build-01:
     name: Build 01
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env:
       PART: "01"
@@ -105,7 +110,7 @@ jobs:
         if: steps.build.outputs.status == 'finished'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: cef-windows64
+          name: cef-${{ inputs.platform }}
           path: ${{ runner.temp }}/cef-distrib/
           compression-level: 0
           if-no-files-found: error
@@ -147,7 +152,7 @@ jobs:
     name: Build 02
     needs: build-01
     if: needs.build-01.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env:
       PART: "02"
@@ -180,7 +185,7 @@ jobs:
     name: Build 03
     needs: build-02
     if: needs.build-02.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "03", PREVIOUS: "02" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -190,7 +195,7 @@ jobs:
     name: Build 04
     needs: build-03
     if: needs.build-03.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "04", PREVIOUS: "03" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -200,7 +205,7 @@ jobs:
     name: Build 05
     needs: build-04
     if: needs.build-04.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "05", PREVIOUS: "04" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -210,7 +215,7 @@ jobs:
     name: Build 06
     needs: build-05
     if: needs.build-05.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "06", PREVIOUS: "05" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -220,7 +225,7 @@ jobs:
     name: Build 07
     needs: build-06
     if: needs.build-06.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "07", PREVIOUS: "06" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -230,7 +235,7 @@ jobs:
     name: Build 08
     needs: build-07
     if: needs.build-07.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "08", PREVIOUS: "07" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -240,7 +245,7 @@ jobs:
     name: Build 09
     needs: build-08
     if: needs.build-08.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "09", PREVIOUS: "08" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
@@ -250,7 +255,7 @@ jobs:
     name: Build 10
     needs: build-09
     if: needs.build-09.outputs.status == 'running'
-    runs-on: windows-2025
+    runs-on: ${{ inputs.platform == 'linux64' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 360
     env: { PART: "10", PREVIOUS: "09" }
     outputs: { status: "${{ steps.build.outputs.status }}" }
