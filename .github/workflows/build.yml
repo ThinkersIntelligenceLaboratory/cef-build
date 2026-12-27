@@ -1,0 +1,257 @@
+name: Build CEF
+
+# Builds CEF from source with H.264 and AAC, which the official builds leave
+# out. A job may run for six hours and the build takes about a day, so each job
+# hands the unfinished tree to the next one. The work is in
+# scripts/cef-build.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      resume_run:
+        description: Carry on with the tree that another run left (its id); empty = start anew
+        default: ""
+      resume_part:
+        description: The number of that tree, as in its artifact cef-state-<number>
+        default: ""
+
+permissions:
+  contents: read
+  actions: write # deletes trees that are no longer needed
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLATFORM: windows64
+  # The build stops this many minutes after the job started, which leaves time
+  # to pack and upload the tree.
+  BUILD_UNTIL_MINUTE: "300"
+  LAST_PART: "10"
+
+jobs:
+  build-01:
+    name: Build 01
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      PART: "01"
+      PREVIOUS: ""
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - &clock
+        name: Note when the job started
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The Python of the image can be newer than depot_tools supports.
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+
+      - &config
+        name: Print what is built
+        run: scripts/cef-build.sh print-config
+
+      - &prepare
+        name: Prepare the runner
+        run: scripts/cef-build.sh prepare
+
+      - name: Check out CEF and Chromium and configure
+        if: inputs.resume_run == ''
+        run: scripts/cef-build.sh fetch
+
+      - name: Download the tree of another run
+        if: inputs.resume_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cef-state-${{ inputs.resume_part }}
+          path: ${{ runner.temp }}/cef-state
+          run-id: ${{ inputs.resume_run }}
+          github-token: ${{ github.token }}
+
+      - name: Unpack it
+        if: inputs.resume_run != ''
+        run: scripts/cef-build.sh restore
+
+      - &build
+        name: Build
+        id: build
+        run: scripts/cef-build.sh build
+
+      - &check-codecs
+        name: Check the codecs
+        if: steps.build.outputs.status == 'finished'
+        run: scripts/cef-build.sh check-codecs
+
+      - &distrib
+        name: Make the distribution
+        if: steps.build.outputs.status == 'finished'
+        run: scripts/cef-build.sh distrib
+
+      - &upload-distrib
+        name: Upload the distribution
+        if: steps.build.outputs.status == 'finished'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cef-windows64
+          path: ${{ runner.temp }}/cef-distrib/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+      - &save
+        name: Pack the tree for the next job
+        if: steps.build.outputs.status == 'running'
+        run: scripts/cef-build.sh save
+
+      - &upload-state
+        name: Upload the tree
+        if: steps.build.outputs.status == 'running'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cef-state-${{ env.PART }}
+          path: ${{ runner.temp }}/cef-state/
+          # Compressed already.
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
+      - &drop-previous
+        name: Delete the tree of the job before
+        if: steps.build.outputs.status == 'running' && env.PREVIOUS != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/cef-build.sh drop-artifacts "cef-state-$PREVIOUS"
+
+      - &out-of-jobs
+        name: Give up when no job is left
+        if: steps.build.outputs.status == 'running' && env.PART == env.LAST_PART
+        run: |
+          echo "::error::Not done after $LAST_PART jobs. Run again with resume_run=$GITHUB_RUN_ID and resume_part=$PART."
+          exit 1
+
+  build-02:
+    name: Build 02
+    needs: build-01
+    if: needs.build-01.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      PART: "02"
+      PREVIOUS: "01"
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps: &resume
+      - *clock
+      - *checkout
+      - *python
+      - *config
+      - *prepare
+      - name: Download the tree of the job before
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cef-state-${{ env.PREVIOUS }}
+          path: ${{ runner.temp }}/cef-state
+      - name: Unpack it
+        run: scripts/cef-build.sh restore
+      - *build
+      - *check-codecs
+      - *distrib
+      - *upload-distrib
+      - *save
+      - *upload-state
+      - *drop-previous
+      - *out-of-jobs
+
+  build-03:
+    name: Build 03
+    needs: build-02
+    if: needs.build-02.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "03", PREVIOUS: "02" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-04:
+    name: Build 04
+    needs: build-03
+    if: needs.build-03.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "04", PREVIOUS: "03" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-05:
+    name: Build 05
+    needs: build-04
+    if: needs.build-04.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "05", PREVIOUS: "04" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-06:
+    name: Build 06
+    needs: build-05
+    if: needs.build-05.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "06", PREVIOUS: "05" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-07:
+    name: Build 07
+    needs: build-06
+    if: needs.build-06.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "07", PREVIOUS: "06" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-08:
+    name: Build 08
+    needs: build-07
+    if: needs.build-07.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "08", PREVIOUS: "07" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-09:
+    name: Build 09
+    needs: build-08
+    if: needs.build-08.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "09", PREVIOUS: "08" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
+
+  build-10:
+    name: Build 10
+    needs: build-09
+    if: needs.build-09.outputs.status == 'running'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env: { PART: "10", PREVIOUS: "09" }
+    outputs: { status: "${{ steps.build.outputs.status }}" }
+    steps: *resume
